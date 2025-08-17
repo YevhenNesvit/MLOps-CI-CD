@@ -1,0 +1,40 @@
+# ==== Stage 1: Builder ====
+FROM python:3.9-slim AS builder
+
+# Встановлюємо мінімальні системні залежності для збірки
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Робоча директорія
+WORKDIR /app
+
+# Створюємо папку для встановлених пакетів
+RUN mkdir -p /app/python
+
+# Встановлюємо CPU-only пакети у /app/python
+RUN pip install --no-cache-dir \
+        "numpy<2" \
+        torch==2.2.0+cpu \
+        torchvision==0.17.0+cpu \
+        pillow \
+        -f https://download.pytorch.org/whl/torch_stable.html \
+        --target=/app/python
+
+# ==== Stage 2: Runtime ====
+FROM python:3.9-slim
+
+# Робоча директорія
+WORKDIR /app
+
+# Копіюємо тільки потрібні пакети з builder
+COPY --from=builder /app/python /app/python
+
+# Копіюємо inference скрипт та TorchScript-модель
+COPY inference.py model.pt imagenet_classes.txt /app/
+
+# Вказуємо Python шукати пакети тут
+ENV PYTHONPATH=/app/python
+
+# Стартовий скрипт
+ENTRYPOINT ["python", "inference.py"]

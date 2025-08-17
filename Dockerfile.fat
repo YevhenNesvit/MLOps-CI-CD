@@ -1,0 +1,273 @@
+FROM ubuntu:22.04
+
+# Інформація про образ
+LABEL maintainer="DevOps Engineer"
+LABEL description="Fat Docker image for PyTorch ML inference service"
+LABEL version="1.0"
+LABEL size="fat"
+
+# Встановлення змінних середовища
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# Оновлення системи та встановлення основних пакетів
+RUN apt-get update && apt-get install -y \
+    python3 \
+    python3-pip \
+    python3-dev \
+    python3-venv \
+    build-essential \
+    cmake \
+    git \
+    curl \
+    wget \
+    vim \
+    nano \
+    htop \
+    tree \
+    zip \
+    unzip \
+    ca-certificates
+
+# Встановлення бібліотек для ML
+RUN apt-get install -y \
+    libjpeg-dev \
+    libpng-dev \
+    libtiff-dev \
+    libopenblas-dev \
+    liblapack-dev \
+    libhdf5-dev \
+    libffi-dev \
+    libssl-dev
+
+# Встановлення додаткових системних утиліт
+RUN apt-get install -y \
+    lsof \
+    strace \
+    tmux \
+    screen \
+    imagemagick \
+    graphviz \
+    sqlite3
+
+# Встановлення мультимедійних інструментів
+RUN apt-get install -y \
+    ffmpeg
+
+# Встановлення додаткових розробницьких інструментів
+RUN apt-get install -y \
+    nodejs \
+    npm \
+    default-jdk
+
+# НЕ ОЧИЩУЄМО КЕШІ APT - це fat образ!
+
+WORKDIR /app
+
+# Оновлення pip
+RUN python3 -m pip install --upgrade pip setuptools wheel
+
+# Встановлення PyTorch (основний ML фреймворк)
+RUN pip3 install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+# Встановлення основних наукових бібліотек
+RUN pip3 install \
+    numpy==1.24.3 \
+    scipy==1.10.1 \
+    pandas==2.0.3
+
+# Встановлення ML бібліотек
+RUN pip3 install \
+    scikit-learn==1.3.0
+
+# Встановлення візуалізації
+RUN pip3 install \
+    matplotlib==3.7.2 \
+    seaborn==0.12.2
+
+# Встановлення обробки зображень
+RUN pip3 install \
+    pillow==10.0.0
+
+# Спробуємо встановити opencv окремо
+RUN pip3 install opencv-python-headless==4.8.0.76
+
+# Встановлення веб-фреймворків по одному
+RUN pip3 install flask==2.3.2
+
+RUN pip3 install requests==2.31.0
+
+# Встановлення Jupyter
+RUN pip3 install \
+    jupyter==1.0.0 \
+    jupyterlab==4.0.5 \
+    notebook==7.0.2
+
+# Встановлення моніторингу
+RUN pip3 install \
+    tensorboard==2.13.0 \
+    psutil==5.9.5
+
+# Встановлення утиліт
+RUN pip3 install \
+    tqdm==4.65.0 \
+    click==8.1.6
+
+# Копіювання файлів проекту
+COPY export_model.py /app/
+COPY inference.py imagenet_classes.txt /app/
+
+# Генерація моделі під час збірки образу
+RUN python3 export_model.py
+
+# Створення багато директорій для збільшення розміру
+RUN mkdir -p \
+    /app/logs \
+    /app/data \
+    /app/models \
+    /app/temp \
+    /app/cache \
+    /app/uploads \
+    /app/downloads \
+    /app/backups \
+    /app/configs \
+    /app/scripts \
+    /app/notebooks \
+    /app/experiments \
+    /app/datasets \
+    /app/checkpoints \
+    /app/artifacts \
+    /app/reports \
+    /app/docs
+
+# Створення багато тестових файлів для збільшення розміру
+RUN for i in {1..50}; do \
+        echo "This is test file $i for increasing fat image size" > /app/temp/testfile_$i.txt; \
+        echo "More content to make the image bigger" >> /app/temp/testfile_$i.txt; \
+    done
+
+# Встановлення додаткових системних утиліт
+RUN apt-get install -y \
+    man-db \
+    manpages-dev \
+    info \
+    less \
+    file
+
+# Створення користувача
+RUN useradd -m -u 1000 mluser && \
+    chown -R mluser:mluser /app
+
+# Створення розширеного .bashrc з багатьма алісами
+RUN echo '# FAT ML Container aliases' >> /home/mluser/.bashrc && \
+    echo 'alias ll="ls -la"' >> /home/mluser/.bashrc && \
+    echo 'alias la="ls -A"' >> /home/mluser/.bashrc && \
+    echo 'alias l="ls -CF"' >> /home/mluser/.bashrc && \
+    echo 'alias ..="cd .."' >> /home/mluser/.bashrc && \
+    echo 'alias ...="cd ../.."' >> /home/mluser/.bashrc && \
+    echo 'alias ....="cd ../../.."' >> /home/mluser/.bashrc && \
+    echo 'alias grep="grep --color=auto"' >> /home/mluser/.bashrc && \
+    echo 'alias fgrep="fgrep --color=auto"' >> /home/mluser/.bashrc && \
+    echo 'alias egrep="egrep --color=auto"' >> /home/mluser/.bashrc && \
+    echo 'alias h="history"' >> /home/mluser/.bashrc && \
+    echo 'alias c="clear"' >> /home/mluser/.bashrc && \
+    echo 'alias df="df -h"' >> /home/mluser/.bashrc && \
+    echo 'alias du="du -h"' >> /home/mluser/.bashrc && \
+    echo 'alias free="free -h"' >> /home/mluser/.bashrc && \
+    echo 'alias ps="ps aux"' >> /home/mluser/.bashrc && \
+    echo 'alias top="htop"' >> /home/mluser/.bashrc && \
+    echo 'alias gpu-check="python3 -c \"import torch; print(f\\\"CUDA available: {torch.cuda.is_available()}\\\")\""' >> /home/mluser/.bashrc && \
+    echo 'alias torch-version="python3 -c \"import torch; print(f\\\"PyTorch version: {torch.__version__}\\\")\""' >> /home/mluser/.bashrc && \
+    echo 'alias model-info="python3 -c \"import torch; model=torch.jit.load(\\\"model.pt\\\"); print(f\\\"Model loaded successfully: {type(model)}\\\")\" 2>/dev/null || echo \\\"Model not found\\\""' >> /home/mluser/.bashrc && \
+    echo 'alias model-size="ls -lh /app/model.pt 2>/dev/null || echo \\\"Model not found\\\""' >> /home/mluser/.bashrc && \
+    echo 'alias jupyter-start="jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root"' >> /home/mluser/.bashrc && \
+    echo 'alias notebook-start="jupyter notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root"' >> /home/mluser/.bashrc && \
+    echo 'alias tensorboard-start="tensorboard --logdir=./logs --host=0.0.0.0"' >> /home/mluser/.bashrc && \
+    echo 'alias pip-list="pip3 list"' >> /home/mluser/.bashrc && \
+    echo 'alias pip-size="pip3 list | wc -l"' >> /home/mluser/.bashrc && \
+    echo 'alias container-info="echo \\\"🐳 FAT ML Container Info:\\\" && echo \\\"Python: $(python3 --version)\\\" && echo \\\"PyTorch: $(python3 -c \\\"import torch; print(torch.__version__)\\\")\\\" && echo \\\"Packages: $(pip3 list | wc -l)\\\" && echo \\\"Disk usage: $(du -sh /app)\\\""' >> /home/mluser/.bashrc && \
+    echo 'export PS1="[FAT-ML] \u@\h:\w$ "' >> /home/mluser/.bashrc
+
+USER mluser
+
+# Експорт множини портів
+EXPOSE 8080 8888 6006 5000 8000 9000
+
+# Розширений health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python3 -c "import torch, torchvision, PIL, numpy, scipy, pandas, sklearn; print('✅ Fat container healthy - all major packages loaded')" || exit 1
+
+# Створення детального MOTD
+RUN echo '╔════════════════════════════════════════════════════════════╗' > /app/motd.txt && \
+    echo '║                🐳 FAT ML INFERENCE CONTAINER 🐳           ║' >> /app/motd.txt && \
+    echo '╠════════════════════════════════════════════════════════════╣' >> /app/motd.txt && \
+    echo '║ 📦 Size: LARGE (Fat version - no optimizations)           ║' >> /app/motd.txt && \
+    echo '║ 🛠️  Tools: Full development environment                    ║' >> /app/motd.txt && \
+    echo '║ 🐍 Python: 3.10+ with complete ML stack                  ║' >> /app/motd.txt && \
+    echo '║ 🤖 Model: MobileNetV2 (pre-built and included)           ║' >> /app/motd.txt && \
+    echo '║ 🧠 ML: PyTorch + Scientific Python stack                 ║' >> /app/motd.txt && \
+    echo '║ 📓 Jupyter: Lab + Notebook ready                         ║' >> /app/motd.txt && \
+    echo '║ 🔍 Monitoring: TensorBoard included                      ║' >> /app/motd.txt && \
+    echo '╠════════════════════════════════════════════════════════════╣' >> /app/motd.txt && \
+    echo '║ 📋 AVAILABLE COMMANDS:                                    ║' >> /app/motd.txt && \
+    echo '║   python3 inference.py --help                            ║' >> /app/motd.txt && \
+    echo '║   jupyter-start                                           ║' >> /app/motd.txt && \
+    echo '║   tensorboard-start                                       ║' >> /app/motd.txt && \
+    echo '║   container-info                                          ║' >> /app/motd.txt && \
+    echo '║   gpu-check                                               ║' >> /app/motd.txt && \
+    echo '║   model-info                                              ║' >> /app/motd.txt && \
+    echo '╠════════════════════════════════════════════════════════════╣' >> /app/motd.txt && \
+    echo '║ 🔧 DEVELOPMENT TOOLS:                                     ║' >> /app/motd.txt && \
+    echo '║   Editors: vim, nano                                      ║' >> /app/motd.txt && \
+    echo '║   Debug: strace, lsof, htop                              ║' >> /app/motd.txt && \
+    echo '║   Network: curl, wget                                     ║' >> /app/motd.txt && \
+    echo '║   Archive: zip, unzip, tar                               ║' >> /app/motd.txt && \
+    echo '║   Version control: git                                    ║' >> /app/motd.txt && \
+    echo '╠════════════════════════════════════════════════════════════╣' >> /app/motd.txt && \
+    echo '║ 💡 This is intentionally a LARGE container for            ║' >> /app/motd.txt && \
+    echo '║    development and experimentation purposes!              ║' >> /app/motd.txt && \
+    echo '╚════════════════════════════════════════════════════════════╝' >> /app/motd.txt
+
+# Показувати MOTD при інтерактивному запуску
+RUN echo 'cat /app/motd.txt 2>/dev/null || true' >> ~/.bashrc
+
+# Створення entrypoint скрипта
+RUN echo '#!/bin/bash' > /app/entrypoint.sh && \
+    echo 'echo "🐳 Starting FAT ML Container..."' >> /app/entrypoint.sh && \
+    echo 'echo "📊 Container Statistics:"' >> /app/entrypoint.sh && \
+    echo 'echo "   - Python version: $(python3 --version)"' >> /app/entrypoint.sh && \
+    echo 'echo "   - PyTorch version: $(python3 -c \"import torch; print(torch.__version__)\")"' >> /app/entrypoint.sh && \
+    echo 'echo "   - Installed packages: $(pip3 list | wc -l) packages"' >> /app/entrypoint.sh && \
+    echo 'echo "   - Container size: Large (Fat version)"' >> /app/entrypoint.sh && \
+    echo 'if [ ! -f "/app/model.pt" ]; then' >> /app/entrypoint.sh && \
+    echo '    echo "🔄 Model not found, regenerating..."' >> /app/entrypoint.sh && \
+    echo '    cd /app && python3 export_model.py' >> /app/entrypoint.sh && \
+    echo 'else' >> /app/entrypoint.sh && \
+    echo '    echo "✅ Model file exists ($(ls -lh /app/model.pt | awk \"{print \\$5}\"))"' >> /app/entrypoint.sh && \
+    echo 'fi' >> /app/entrypoint.sh && \
+    echo 'echo "🚀 Starting inference service..."' >> /app/entrypoint.sh && \
+    echo 'exec "$@"' >> /app/entrypoint.sh && \
+    chmod +x /app/entrypoint.sh
+
+# Додаткові мітки для документації
+LABEL version="1.0" \
+      description="Fat Docker image for PyTorch ML inference with full development tools" \
+      maintainer="DevOps Engineer" \
+      type="development-fat" \
+      size="large" \
+      optimization="none" \
+      tools="full-development-suite" \
+      python.version="3.10+" \
+      pytorch.version="cpu" \
+      jupyter.enabled="yes" \
+      tensorboard.enabled="yes" \
+      base.image="ubuntu:22.04" \
+      target.size=">1GB" \
+      cache.strategy="no-cleanup"
+
+# Встановлення entrypoint
+ENTRYPOINT ["/app/entrypoint.sh", "python3", "inference.py"]
+
+# Команда за замовчуванням
+CMD ["--help"]
