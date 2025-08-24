@@ -1,0 +1,36 @@
+terraform {
+  required_version = ">= 1.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+locals {
+  cluster_name = var.cluster_name
+  region      = var.aws_region
+}
+
+module "vpc" {
+  source = "./vpc"
+  
+  cluster_name = local.cluster_name
+  region      = local.region
+}
+
+module "eks" {
+  source = "./eks"
+  
+  cluster_name    = local.cluster_name
+  region         = local.region
+  vpc_id         = module.vpc.vpc_id
+  subnet_ids     = module.vpc.private_subnet_ids
+  
+  depends_on = [module.vpc]
+}
