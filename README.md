@@ -123,7 +123,7 @@ kubectl -n infra-tools get secret argocd-initial-admin-secret -o jsonpath="{.dat
 ### 1. Застосування MLflow Application
 
 ```bash
-kubectl apply -f mlflow-gitops/application.yaml
+kubectl apply -f https://raw.githubusercontent.com/YevhenNesvit/mlflow-gitops/main/application.yaml
 ```
 
 ### 2. Перевірка в ArgoCD UI
