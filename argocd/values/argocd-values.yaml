@@ -1,0 +1,91 @@
+global:
+  image:
+    tag: "v2.8.4"
+
+## ArgoCD Server
+server:
+  extraArgs:
+    - --insecure  # Allow HTTP connections for local development
+  
+  service:
+    type: ClusterIP
+    port: 80
+    portName: http
+  
+  # Disable HTTPS redirect for easier local access
+  config:
+    url: "http://localhost:8080"
+    application.instanceLabelKey: argocd.argoproj.io/instance
+    
+  # Resource limits
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+## ArgoCD Repository Server
+repoServer:
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+## ArgoCD Application Controller
+controller:
+  resources:
+    limits:
+      cpu: 1
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+  
+  # Increase timeout for large applications
+  config:
+    timeout.hard.reconciliation: 300s
+    timeout.reconciliation: 180s
+
+## ArgoCD Redis
+redis:
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+## ArgoCD Dex (OIDC)
+dex:
+  enabled: false  # Disable for simple setup
+
+## RBAC Configuration
+configs:
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      p, role:admin, applications, *, */*, allow
+      p, role:admin, clusters, *, *, allow
+      p, role:admin, repositories, *, *, allow
+      g, argocd-admins, role:admin
+
+## ArgoCD Notifications (optional)
+notifications:
+  enabled: false
+
+## ArgoCD ApplicationSet (optional)
+applicationSet:
+  enabled: true
+  resources:
+    limits:
+      cpu: 100m
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
