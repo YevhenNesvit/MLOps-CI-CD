@@ -1,0 +1,15 @@
+stages:
+  - train
+
+# Job для запуску Step Function згідно з завданням
+train-model:
+  stage: train
+  image: amazon/aws-cli:2.15.0
+  script:
+    - aws stepfunctions start-execution \
+      --state-machine-arn arn:aws:states:us-east-1:${AWS_ACCOUNT_ID}:stateMachine:mlops-train-automation-training-pipeline \
+      --name "train-$(date +%s)" \
+      --input '{"source":"gitlab-ci", "commit":"'$CI_COMMIT_SHORT_SHA'"}'
+  only:
+    - main
+    - develop
