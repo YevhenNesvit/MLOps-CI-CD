@@ -1,0 +1,228 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ml-inference
+  namespace: argocd
+  labels:
+    app: ml-inference
+    component: inference-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  
+  # Джерело коду
+  source:
+    repoURL: https://gitlab.com/test21013/aiops-quality-project.git
+    targetRevision: main
+    path: helm
+    
+    # Helm specific configuration
+    helm:
+      releaseName: ml-inference
+      
+      # Values файли
+      valueFiles:
+        - values.yaml
+      
+      # Додаткові параметри
+      parameters:
+        - name: image.tag
+          value: latest
+        - name: replicaCount
+          value: "2"
+        - name: ingress.enabled
+          value: "true"
+      
+      # Файл схеми для валідації
+      # schemaPath: schema.json
+  
+  # Цільове середовище
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ml-inference
+  
+  # Політики синхронізації
+  syncPolicy:
+    # Автоматична синхронізація
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    
+    # Опції синхронізації
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+    
+    # Політика retry
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  
+  # Налаштування здоров'я
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+    - group: ""
+      kind: ConfigMap
+      jsonPointers:
+        - /data
+  
+  # Refresh інтервал
+  info:
+    - name: url
+      value: https://ml-inference.example.com
+    - name: environment
+      value: production
+
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ml-inference-staging
+  namespace: argocd
+  labels:
+    app: ml-inference
+    environment: staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  
+  source:
+    repoURL: https://gitlab.com/test21013/aiops-quality-project.git
+    targetRevision: develop
+    path: helm
+    
+    helm:
+      releaseName: ml-inference-staging
+      
+      valueFiles:
+        - values.yaml
+        - values-staging.yaml
+      
+      parameters:
+        - name: image.tag
+          value: develop
+        - name: replicaCount
+          value: "1"
+        - name: environment
+          value: staging
+        - name: ingress.hosts[0].host
+          value: ml-inference-staging.example.com
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ml-inference-staging
+  
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 1m
+  
+  info:
+    - name: url
+      value: https://ml-inference-staging.example.com
+    - name: environment
+      value: staging
+
+---
+# AppProject для організації застосунків
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ml-platform
+  namespace: argocd
+  labels:
+    project: ml-platform
+spec:
+  description: ML Platform Applications
+  
+  # Дозволені джерела коду
+  sourceRepos:
+    - 'https://gitlab.com/test21013/*'
+    - 'https://charts.bitnami.com/bitnami'
+    - 'https://prometheus-community.github.io/helm-charts'
+    - 'https://grafana.github.io/helm-charts'
+  
+  # Дозволені кластери та namespace
+  destinations:
+    - namespace: ml-inference
+      server: https://kubernetes.default.svc
+    - namespace: ml-inference-staging
+      server: https://kubernetes.default.svc
+    - namespace: monitoring
+      server: https://kubernetes.default.svc
+  
+  # Політики RBAC
+  roles:
+    - name: ml-developer
+      description: ML Developers
+      policies:
+        - p, proj:ml-platform:ml-developer, applications, get, ml-platform/*, allow
+        - p, proj:ml-platform:ml-developer, applications, sync, ml-platform/*, allow
+      groups:
+        - ml-team
+    
+    - name: ml-admin
+      description: ML Administrators
+      policies:
+        - p, proj:ml-platform:ml-admin, applications, *, ml-platform/*, allow
+        - p, proj:ml-platform:ml-admin, repositories, *, *, allow
+      groups:
+        - ml-admin-team
+  
+  # Обмеження ресурсів
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: Secret
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: PersistentVolumeClaim
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: ReplicaSet
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: monitoring.coreos.com
+      kind: PrometheusRule

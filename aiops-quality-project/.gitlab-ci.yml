@@ -1,0 +1,303 @@
+stages:
+  - test
+  - build
+  - retrain
+  - deploy
+
+variables:
+  DOCKER_REGISTRY: "registry.gitlab.com"
+  IMAGE_NAME: "$CI_REGISTRY_IMAGE/ml-inference"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+
+# Кешування для прискорення збірки
+.python_cache: &python_cache
+  cache:
+    key: "$CI_COMMIT_REF_SLUG"
+    paths:
+      - .pip-cache/
+    policy: pull-push
+
+.docker_cache: &docker_cache
+  cache:
+    key: docker-$CI_COMMIT_REF_SLUG
+    paths:
+      - /var/lib/docker/
+    policy: pull-push
+
+# Тестування коду
+test:
+  stage: test
+  image: python:3.9-slim
+  <<: *python_cache
+  before_script:
+    - pip install --cache-dir .pip-cache/ -r requirements.txt
+    - pip install --cache-dir .pip-cache/ pytest pytest-cov
+  script:
+    - pytest tests/ --cov=app --cov-report=xml --cov-report=term
+    - python -m py_compile app/main.py
+    - python -m py_compile model/train.py
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+  only:
+    - merge_requests
+    - main
+    - develop
+
+# Збірка Docker образу
+build:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  <<: *docker_cache
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - |
+      # Визначаємо тег образу
+      if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+        IMAGE_TAG="latest"
+      else
+        IMAGE_TAG="$CI_COMMIT_SHORT_SHA"
+      fi
+      
+      echo "Building image: $IMAGE_NAME:$IMAGE_TAG"
+      
+      # Збираємо Docker образ
+      docker build -t $IMAGE_NAME:$IMAGE_TAG .
+      docker push $IMAGE_NAME:$IMAGE_TAG
+      
+      # Зберігаємо тег для використання в наступних етапах
+      echo "IMAGE_TAG=$IMAGE_TAG" >> build.env
+      
+      # Якщо це main гілка, також тегуємо як production
+      if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+        docker tag $IMAGE_NAME:$IMAGE_TAG $IMAGE_NAME:production
+        docker push $IMAGE_NAME:production
+      fi
+  artifacts:
+    reports:
+      dotenv: build.env
+  only:
+    - main
+    - develop
+    - merge_requests
+
+# Ретренування моделі
+retrain-model:
+  stage: retrain
+  image: python:3.9-slim
+  <<: *python_cache
+  before_script:
+    - pip install --cache-dir .pip-cache/ -r requirements.txt
+  script:
+    - |
+      echo "=== Початок ретренування моделі ==="
+      
+      # Створюємо директорії
+      mkdir -p /app/models /app/data
+      
+      # Запускаємо тренування
+      cd model
+      python train.py
+      
+      # Перевіряємо результат
+      if [ $? -eq 0 ]; then
+        echo "Тренування завершено успішно"
+        
+        # Отримуємо версію моделі
+        MODEL_VERSION=$(python -c "
+import json
+with open('/app/models/version.json', 'r') as f:
+    data = json.load(f)
+    print(data['current_version'])
+")
+        echo "Нова версія моделі: $MODEL_VERSION"
+        
+        # Зберігаємо артефакти
+        echo "MODEL_VERSION=$MODEL_VERSION" >> retrain.env
+        
+        # Тригеримо збірку нового образу з моделлю
+        echo "Збірка нового Docker образу з моделлю..."
+        
+      else
+        echo "Помилка тренування моделі"
+        exit 1
+      fi
+  artifacts:
+    paths:
+      - /app/models/
+    expire_in: 1 week
+    reports:
+      dotenv: retrain.env
+  when: manual
+  allow_failure: false
+
+# Збірка образу після ретренування
+build-retrained:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  dependencies:
+    - retrain-model
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - |
+      # Використовуємо версію моделі як тег
+      if [ -n "$MODEL_VERSION" ]; then
+        IMAGE_TAG="$MODEL_VERSION"
+      else
+        IMAGE_TAG="retrained-$(date +%Y%m%d_%H%M%S)"
+      fi
+      
+      echo "Building retrained model image: $IMAGE_NAME:$IMAGE_TAG"
+      
+      # Копіюємо артефакти моделі в контекст збірки
+      mkdir -p ./models
+      cp -r /app/models/* ./models/ || echo "No model artifacts found"
+      
+      # Збираємо образ з новою моделлю
+      docker build -f Dockerfile.retrained -t $IMAGE_NAME:$IMAGE_TAG .
+      docker push $IMAGE_NAME:$IMAGE_TAG
+      
+      # Оновлюємо latest тег
+      docker tag $IMAGE_NAME:$IMAGE_TAG $IMAGE_NAME:latest
+      docker push $IMAGE_NAME:latest
+      
+      echo "RETRAINED_IMAGE_TAG=$IMAGE_TAG" >> build_retrained.env
+  artifacts:
+    reports:
+      dotenv: build_retrained.env
+  needs:
+    - retrain-model
+  only:
+    variables:
+      - $CI_PIPELINE_SOURCE == "pipeline"
+      - $CI_PIPELINE_SOURCE == "web"
+
+# Оновлення Helm чарту
+update-helm:
+  stage: deploy
+  image: alpine/helm:3.12.0
+  dependencies:
+    - build-retrained
+  script:
+    - |
+      echo "Оновлення Helm чарту з новою версією образу"
+      
+      # Встановлюємо git для роботи з репозиторієм
+      apk add --no-cache git
+      
+      # Клонуємо репозиторій (або працюємо з поточним)
+      git config --global user.email "ci@gitlab.com"
+      git config --global user.name "GitLab CI"
+      
+      # Оновлюємо values.yaml з новим тегом образу
+      if [ -n "$RETRAINED_IMAGE_TAG" ]; then
+        sed -i "s/tag: .*/tag: \"$RETRAINED_IMAGE_TAG\"/" helm/values.yaml
+        
+        # Коммітимо зміни
+        git add helm/values.yaml
+        git commit -m "Update model image to $RETRAINED_IMAGE_TAG [skip ci]"
+        git push origin HEAD:$CI_COMMIT_BRANCH
+        
+        echo "Helm чарт оновлено з версією $RETRAINED_IMAGE_TAG"
+      fi
+  needs:
+    - build-retrained
+  when: on_success
+
+# Webhook для тригеру ретренування
+trigger-retrain:
+  stage: retrain
+  script:
+    - |
+      echo "Тригер ретренування через webhook"
+      curl -X POST \
+        -F token=$CI_JOB_TOKEN \
+        -F ref=main \
+        -F variables[TRIGGER_SOURCE]=drift_detector \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/trigger/pipeline"
+  only:
+    variables:
+      - $TRIGGER_SOURCE == "drift_detector"
+  when: manual
+
+# Деплой у staging
+deploy-staging:
+  stage: deploy
+  image: alpine/helm:3.12.0
+  before_script:
+    - apk add --no-cache curl
+    # Встановлюємо kubectl
+    - curl -LO "https://dl.k8s.io/release/v1.28.0/bin/linux/amd64/kubectl"
+    - chmod +x kubectl
+    - mv kubectl /usr/local/bin/
+  script:
+    - |
+      echo "Деплой в staging середовище"
+      
+      # Налаштовуємо kubectl
+      echo "$KUBE_CONFIG_STAGING" | base64 -d > ~/.kubeconfig
+      export KUBECONFIG=~/.kubeconfig
+      
+      # Деплоїмо через Helm
+      helm upgrade --install ml-inference-staging ./helm \
+        --namespace staging \
+        --create-namespace \
+        --set image.tag=${IMAGE_TAG:-latest} \
+        --set environment=staging \
+        --wait
+        
+      echo "Staging деплой завершено"
+  environment:
+    name: staging
+    url: https://ml-inference-staging.example.com
+  needs:
+    - build
+  only:
+    - develop
+  when: manual
+
+# Деплой у production
+deploy-production:
+  stage: deploy
+  image: alpine/helm:3.12.0
+  before_script:
+    - apk add --no-cache curl
+    - curl -LO "https://dl.k8s.io/release/v1.28.0/bin/linux/amd64/kubectl"
+    - chmod +x kubectl
+    - mv kubectl /usr/local/bin/
+  script:
+    - |
+      echo "Деплой в production середовище"
+      
+      # Налаштовуємо kubectl
+      echo "$KUBE_CONFIG_PROD" | base64 -d > ~/.kubeconfig
+      export KUBECONFIG=~/.kubeconfig
+      
+      # Деплоїмо через Helm
+      helm upgrade --install ml-inference-prod ./helm \
+        --namespace production \
+        --create-namespace \
+        --set image.tag=${IMAGE_TAG:-latest} \
+        --set environment=production \
+        --set replicaCount=3 \
+        --wait
+        
+      echo "Production деплой завершено"
+  environment:
+    name: production
+    url: https://ml-inference.example.com
+  needs:
+    - build
+  only:
+    - main
+  when: manual

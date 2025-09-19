@@ -1,0 +1,265 @@
+replicaCount: 2
+
+image:
+  repository: registry.gitlab.com/aiops-quality-project/ml-inference
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Service Account
+serviceAccount:
+  create: true
+  automount: true
+  annotations: {}
+  name: ""
+
+# Pod Annotations
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8000"
+  prometheus.io/path: "/metrics"
+
+# Pod Security Context
+podSecurityContext:
+  fsGroup: 2000
+
+# Security Context
+securityContext:
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+  runAsUser: 1000
+
+# Service налаштування
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+# Ingress налаштування
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+  hosts:
+    - host: ml-inference.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: ml-inference-tls
+      hosts:
+        - ml-inference.example.com
+
+# Ресурси
+resources:
+  limits:
+    cpu: 1000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 1Gi
+
+# Автомасштабування
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# Liveness та Readiness проби
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# Node Selector
+nodeSelector: {}
+
+# Tolerations
+tolerations: []
+
+# Affinity
+affinity: {}
+
+# Environment Variables
+env:
+  - name: MODEL_PATH
+    value: "/app/models/model.pkl"
+  - name: DRIFT_THRESHOLD
+    value: "0.1"
+  - name: MIN_ACCURACY_THRESHOLD
+    value: "0.7"
+  - name: LOG_LEVEL
+    value: "INFO"
+  - name: RETRAIN_WEBHOOK_URL
+    value: "https://gitlab.com/api/v4/projects/PROJECT_ID/trigger/pipeline"
+
+# Config Maps
+configMap:
+  enabled: true
+  data:
+    app_config.yaml: |
+      model:
+        path: /app/models/model.pkl
+        version: v1.0.0
+      drift_detection:
+        enabled: true
+        threshold: 0.1
+        webhook_url: "https://gitlab.com/api/v4/projects/PROJECT_ID/trigger/pipeline"
+      logging:
+        level: INFO
+        format: json
+
+# Persistent Volumes для зберігання моделей
+persistence:
+  enabled: true
+  accessMode: ReadWriteOnce
+  size: 5Gi
+  storageClass: "standard"
+  mountPath: /app/models
+
+# Service Monitor для Prometheus
+serviceMonitor:
+  enabled: true
+  labels:
+    app: ml-inference
+  interval: 30s
+  path: /metrics
+  scrapeTimeout: 10s
+
+# Pod Monitor для Prometheus
+podMonitor:
+  enabled: true
+  labels:
+    app: ml-inference
+  interval: 30s
+  path: /metrics
+
+# Prometheus Rules
+prometheusRule:
+  enabled: true
+  labels:
+    app: ml-inference
+  rules:
+    - alert: MLServiceDown
+      expr: up{job="ml-inference"} == 0
+      for: 1m
+      labels:
+        severity: critical
+      annotations:
+        summary: "ML Inference service is down"
+        description: "ML Inference service has been down for more than 1 minute"
+    
+    - alert: HighLatency
+      expr: histogram_quantile(0.95, ml_prediction_duration_seconds_bucket) > 1
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "High prediction latency"
+        description: "95th percentile latency is above 1s for 2 minutes"
+    
+    - alert: DriftDetected
+      expr: increase(ml_drift_alerts_total[5m]) > 0
+      for: 0m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Data drift detected"
+        description: "Model drift has been detected in the last 5 minutes"
+
+# Додаткові лейбли
+labels:
+  app: ml-inference
+  component: inference-service
+  part-of: ml-platform
+
+# Network Policy
+networkPolicy:
+  enabled: true
+  ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            name: monitoring
+      ports:
+      - protocol: TCP
+        port: 8000
+  egress:
+    - to: []
+      ports:
+      - protocol: TCP
+        port: 443
+      - protocol: TCP
+        port: 80
+
+# Pod Disruption Budget
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+  # maxUnavailable: 50%
+
+# Prometheus налаштування (якщо встановлюється разом)
+prometheus:
+  enabled: false
+  server:
+    persistentVolume:
+      size: 20Gi
+    retention: 30d
+  alertmanager:
+    enabled: true
+
+# Grafana налаштування (якщо встановлюється разом)
+grafana:
+  enabled: false
+  adminPassword: admin123
+  persistence:
+    enabled: true
+    size: 10Gi
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+      - name: 'default'
+        orgId: 1
+        folder: ''
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards/default
+
+# Loki налаштування
+loki:
+  enabled: false
+  loki:
+    persistence:
+      enabled: true
+      size: 10Gi
+  promtail:
+    enabled: true
